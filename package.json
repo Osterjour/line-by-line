@@ -17,7 +17,7 @@
 		"jshint": "2.5.x"
 	},
 	"scripts": {
-		"test": "jshint ."
+		"test": "jshint . && node test.js"
 	},
 	"optionalDependencies": { },
 	"engines": {
