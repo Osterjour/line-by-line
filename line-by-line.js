@@ -42,6 +42,7 @@ var LineByLineReader = function (filepath, options) {
 	this._lines = [];
 	this._lineFragment = '';
 	this._paused = false;
+	this._closed = false;
 	this._end = false;
 	this._ended = false;
 	this.decoder = new StringDecoder(this._encoding);
@@ -49,7 +50,9 @@ var LineByLineReader = function (filepath, options) {
 	events.EventEmitter.call(this);
 
 	setImmediate(function () {
-		self._initStream();
+		if (!self._closed) {
+			self._initStream();
+		}
 	});
 };
 
@@ -66,15 +69,35 @@ LineByLineReader.prototype._initStream = function () {
 		readStream = this._readStream ? this._readStream :
 			fs.createReadStream(this._filepath, this._streamOptions);
 
+	function fileDone() {
+		self._waitingForClose = false;
+		if (self._closed) {
+			setImmediate(self.end.bind(self));
+		}
+	}
+
+	// Files can still be opening when close() is called. Older Node
+	// versions emit only error if opening fails.
+	if (this._filepath) {
+		this._waitingForClose = true;
+		readStream.once('close', fileDone);
+		readStream.once('error', fileDone);
+	}
+
 	readStream.on('error', function (err) {
 		self.emit('error', err);
 	});
 
 	readStream.on('open', function () {
-		self.emit('open');
+		if (!self._closed) {
+			self.emit('open');
+		}
 	});
 
 	readStream.on('data', function (data) {
+		if (self._closed) {
+			return;
+		}
 		self._readStream.pause();
 		var dataAsString = data;
 		if (data instanceof Buffer) {
@@ -113,7 +136,7 @@ LineByLineReader.prototype._nextLine = function () {
 	var self = this,
 		line;
 
-	if (this._paused) {
+	if (this._paused || this._closed) {
 		return;
 	}
 
@@ -123,7 +146,7 @@ LineByLineReader.prototype._nextLine = function () {
 				this.emit('line', this._lineFragment);
 				this._lineFragment = '';
 			}
-			if (!this._paused) {
+			if (!this._paused && !this._closed) {
 				this.end();
 			}
 		} else {
@@ -167,15 +190,30 @@ LineByLineReader.prototype.end = function () {
 };
 
 LineByLineReader.prototype.close = function () {
-	var self = this;
+	var input = this._readStream;
 
-	this._readStream.destroy();
-	this._end = true;
+	if (this._closed) {
+		return;
+	}
+
+	// Unlike EOF, close discards pending lines even while paused.
+	this._closed = true;
 	this._lines = [];
+	this._lineFragment = '';
 
-	setImmediate(function () {
-		self._nextLine();
-	});
+	// Custom streams need not emit close.
+	if (!this._waitingForClose) {
+		setImmediate(this.end.bind(this));
+	}
+
+	if (input) {
+		if (typeof input.destroy === 'function') {
+			input.destroy();
+		} else {
+			// Older Node Readables do not always implement destroy().
+			input.pause();
+		}
+	}
 };
 
 module.exports = LineByLineReader;
