@@ -62,6 +62,7 @@ LineByLineReader.prototype = Object.create(events.EventEmitter.prototype, {
 
 LineByLineReader.prototype._initStream = function () {
 	var self = this,
+		previousEndedWithCR = false,
 		readStream = this._readStream ? this._readStream :
 			fs.createReadStream(this._filepath, this._streamOptions);
 
@@ -78,6 +79,14 @@ LineByLineReader.prototype._initStream = function () {
 		var dataAsString = data;
 		if (data instanceof Buffer) {
 			dataAsString = self.decoder.write(data);
+		}
+		// A CR at the end of the previous chunk already ended the line.
+		// The decoder can return an empty string between characters.
+		if (dataAsString.length) {
+			if (previousEndedWithCR && dataAsString.charAt(0) === '\n') {
+				dataAsString = dataAsString.slice(1);
+			}
+			previousEndedWithCR = dataAsString.slice(-1) === '\r';
 		}
 		self._lines = self._lines.concat(dataAsString.split(/(?:\n|\r\n|\r)/g));
 
